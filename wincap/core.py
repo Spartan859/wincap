@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import ctypes
+import time
 from ctypes import wintypes
 from dataclasses import dataclass
 from enum import IntEnum
@@ -25,6 +26,11 @@ WAIT_OBJECT_0 = 0
 
 EVENT_HOOK_READY = "CaptureHook_HookReady"
 SHMEM_HOOK_INFO = "CaptureHook_HookInfo"
+OBS_WIN_CAPTURE_FILES = (
+    "graphics-hook64.dll",
+    "inject-helper64.exe",
+    "get-graphics-offsets64.exe",
+)
 
 
 class CaptureType(IntEnum):
@@ -230,6 +236,17 @@ def _native_candidates() -> list[Path]:
     ]
 
 
+def bundled_obs_capture_dir() -> Path:
+    path = Path(__file__).with_name("vendor") / "obs-win-capture"
+    missing = [name for name in OBS_WIN_CAPTURE_FILES if not (path / name).exists()]
+    if missing:
+        joined = ", ".join(missing)
+        raise FileNotFoundError(
+            f"Bundled OBS win-capture runtime is incomplete at {path}: missing {joined}"
+        )
+    return path
+
+
 def _native_function(native: ctypes.CDLL, *names: str) -> Any:
     for name in names:
         try:
@@ -259,6 +276,26 @@ def _load_native() -> ctypes.CDLL:
             ]
             capture_window_bgra.restype = ctypes.c_int
             native.capture_window_bgra = capture_window_bgra
+            try:
+                native.wc_obs_start_hook.argtypes = [
+                    ctypes.c_size_t,
+                    wintypes.LPCWSTR,
+                    ctypes.POINTER(ctypes.c_size_t),
+                ]
+                native.wc_obs_start_hook.restype = ctypes.c_int
+                native.wc_obs_stop_hook.argtypes = [ctypes.c_size_t]
+                native.wc_obs_stop_hook.restype = None
+                native.wc_obs_capture_frame_bgra.argtypes = [
+                    ctypes.c_size_t,
+                    ctypes.POINTER(ctypes.c_uint8),
+                    ctypes.c_uint32,
+                    ctypes.POINTER(_NativeFrameInfo),
+                ]
+                native.wc_obs_capture_frame_bgra.restype = ctypes.c_int
+                native.wc_last_error_stage.argtypes = []
+                native.wc_last_error_stage.restype = wintypes.LPCWSTR
+            except AttributeError:
+                pass
             return native
     searched = "\n".join(str(path) for path in _native_candidates())
     raise FileNotFoundError(
@@ -447,6 +484,91 @@ class WinCapSession:
         )
         if result:
             raise OSError(result, "wc_capture_window_bgra failed")
+        used = info.stride * info.height
+        array = np.frombuffer(buffer, dtype=np.uint8, count=used)
+        bgra = array.reshape((info.height, info.stride // 4, 4))[:, : info.width, :].copy()
+        return Frame(int(info.width), int(info.height), int(info.stride), bgra)
+
+
+class ObsHookSession:
+    def __init__(self, window: WindowInfo, obs_capture_dir: str | None = None):
+        self.window = window
+        self.obs_capture_dir = str(Path(obs_capture_dir)) if obs_capture_dir else str(bundled_obs_capture_dir())
+        self._native = _load_native()
+        if not hasattr(self._native, "wc_obs_start_hook"):
+            raise RuntimeError("This wincap native DLL does not include OBS hook support")
+        handle = ctypes.c_size_t()
+        result = self._native.wc_obs_start_hook(
+            self.window.hwnd,
+            self.obs_capture_dir,
+            ctypes.byref(handle),
+        )
+        if result:
+            stage = ""
+            if hasattr(self._native, "wc_last_error_stage"):
+                stage = self._native.wc_last_error_stage() or ""
+            raise OSError(result, f"wc_obs_start_hook failed at {stage}")
+        self._handle = int(handle.value)
+
+    @classmethod
+    def from_title(
+        cls,
+        title_contains: str,
+        obs_capture_dir: str | None = None,
+    ) -> "ObsHookSession":
+        return cls(find_window(title_contains), obs_capture_dir)
+
+    @classmethod
+    def from_hwnd(
+        cls,
+        hwnd: int,
+        obs_capture_dir: str | None = None,
+    ) -> "ObsHookSession":
+        return cls(get_window_info(hwnd), obs_capture_dir)
+
+    def close(self) -> None:
+        handle = getattr(self, "_handle", 0)
+        if handle:
+            self._native.wc_obs_stop_hook(handle)
+            self._handle = 0
+
+    def __enter__(self) -> "ObsHookSession":
+        return self
+
+    def __exit__(self, _exc_type: object, _exc: object, _tb: object) -> None:
+        self.close()
+
+    def __del__(self) -> None:
+        try:
+            self.close()
+        except Exception:
+            pass
+
+    def read_frame(self) -> Frame:
+        if not self._handle:
+            raise RuntimeError("OBS hook session is closed")
+
+        # The hook fills dimensions only after a frame is ready. Start with a
+        # generously sized buffer for common desktop/game resolutions and retry
+        # if native reports the exact required size.
+        size = 7680 * 4320 * 4
+        buffer = (ctypes.c_uint8 * size)()
+        info = _NativeFrameInfo()
+        deadline = time.monotonic() + 3.0
+        while True:
+            result = self._native.wc_obs_capture_frame_bgra(
+                self._handle,
+                buffer,
+                size,
+                ctypes.byref(info),
+            )
+            if not result or time.monotonic() >= deadline:
+                break
+            if result not in (2, 1237):
+                break
+            time.sleep(0.05)
+        if result:
+            raise OSError(result, "wc_obs_capture_frame_bgra failed")
         used = info.stride * info.height
         array = np.frombuffer(buffer, dtype=np.uint8, count=used)
         bgra = array.reshape((info.height, info.stride // 4, 4))[:, : info.width, :].copy()

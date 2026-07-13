@@ -21,12 +21,13 @@ class bdist_wheel(_bdist_wheel):
 
 setup(
     name="wincap",
-    version="0.1.0",
-    description="Small Windows window capture library with a Python API and native backend.",
+    version="0.2.0",
+    description="Windows window and game capture library with Python API and native backend.",
     long_description=Path("README.md").read_text(encoding="utf-8"),
     long_description_content_type="text/markdown",
     author="Spartan859",
-    license="MIT",
+    license="GPL-2.0-only",
+    license_files=["LICENSE", "THIRD_PARTY_NOTICES.md"],
     url="https://github.com/Spartan859/wincap",
     project_urls={
         "Source": "https://github.com/Spartan859/wincap",
@@ -37,6 +38,7 @@ setup(
     package_data={
         "wincap": [
             "native/*",
+            "vendor/obs-win-capture/*",
         ],
     },
     install_requires=["numpy>=1.24"],
@@ -48,7 +50,6 @@ setup(
         "Development Status :: 3 - Alpha",
         "Environment :: Win32 (MS Windows)",
         "Intended Audience :: Developers",
-        "License :: OSI Approved :: MIT License",
         "Operating System :: Microsoft :: Windows",
         "Programming Language :: C++",
         "Programming Language :: Python :: 3",

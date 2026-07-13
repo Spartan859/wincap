@@ -5,7 +5,7 @@ from pathlib import Path
 
 import cv2
 
-from .core import WinCapSession, WindowInfo, WindowNotFoundError, enumerate_windows
+from .core import ObsHookSession, WinCapSession, WindowInfo, WindowNotFoundError, enumerate_windows
 
 
 def parse_args() -> argparse.Namespace:
@@ -13,6 +13,18 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("title", nargs="?", help="Visible window title substring.")
     parser.add_argument("--hwnd", type=lambda value: int(value, 0), help="Capture this HWND.")
     parser.add_argument("--pid", type=int, help="Filter/list windows by process id.")
+    parser.add_argument(
+        "--obs-hook",
+        action="store_true",
+        help="Use OBS graphics-hook injection instead of GDI/PrintWindow.",
+    )
+    parser.add_argument(
+        "--obs-capture-dir",
+        help=(
+            "Directory containing OBS graphics-hook64.dll, inject-helper64.exe, "
+            "and get-graphics-offsets64.exe."
+        ),
+    )
     parser.add_argument(
         "--list",
         action="store_true",
@@ -45,15 +57,16 @@ def main() -> None:
         return
 
     try:
+        session_cls = ObsHookSession if args.obs_hook else WinCapSession
         if args.hwnd is not None:
-            session = WinCapSession.from_hwnd(args.hwnd)
+            session = session_cls.from_hwnd(args.hwnd, args.obs_capture_dir) if args.obs_hook else session_cls.from_hwnd(args.hwnd)
         elif args.title:
-            session = WinCapSession.from_title(args.title)
+            session = session_cls.from_title(args.title, args.obs_capture_dir) if args.obs_hook else session_cls.from_title(args.title)
         elif args.pid is not None:
             windows = enumerate_windows(pid=args.pid)
             if not windows:
                 raise SystemExit(f"No visible windows for pid {args.pid}.")
-            session = WinCapSession(windows[0])
+            session = session_cls(windows[0], args.obs_capture_dir) if args.obs_hook else session_cls(windows[0])
         else:
             raise SystemExit("Pass a title substring, --hwnd, --pid, or --list.")
     except WindowNotFoundError as exc:
@@ -63,7 +76,10 @@ def main() -> None:
     if not cv2.imwrite(str(args.output), frame.bgra[:, :, :3]):
         raise SystemExit(f"Could not write {args.output}")
     print(f"window={format_window(session.window)}")
-    print(f"status={session.status()}")
+    if hasattr(session, "status"):
+        print(f"status={session.status()}")
+    else:
+        print("status=obs_hook")
     print(f"frame={frame.width}x{frame.height} stride={frame.stride}")
     print(f"saved={args.output.resolve()}")
 

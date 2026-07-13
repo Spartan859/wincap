@@ -3,9 +3,11 @@ from .core import (
     Frame,
     GameCaptureSession,
     HookInfo,
+    ObsHookSession,
     WindowInfo,
     WinCapSession,
     WindowNotFoundError,
+    bundled_obs_capture_dir,
     enumerate_windows,
     find_window,
 )
@@ -18,9 +20,11 @@ __all__ = [
     "Frame",
     "GameCaptureSession",
     "HookInfo",
+    "ObsHookSession",
     "WindowInfo",
     "WinCapSession",
     "WindowNotFoundError",
+    "bundled_obs_capture_dir",
     "enumerate_windows",
     "find_window",
 ]

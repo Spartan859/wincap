@@ -1,16 +1,19 @@
 # wincap
 
-Small Windows window capture library with a Python API and a native C++ backend.
+Windows window and game capture library with a Python API and a native C++
+backend.
 
-`wincap` is currently focused on exact capture by `HWND`: find a visible window,
-read its client area into a NumPy BGRA frame, and use that frame in automation,
-OCR, computer vision, or debugging tools.
+`wincap` can capture normal windows by `HWND` and can also use an OBS-compatible
+graphics hook for DirectX games. The wheel is self-contained: users do not need
+to install OBS separately. The package vendors the required OBS win-capture
+runtime files:
 
-The project is alpha-quality. The current backend uses GDI/PrintWindow as a
-bootstrap capture path. It works for normal windows and some borderless games,
-but may return black frames for exclusive fullscreen, protected, or unusual
-DirectX/OpenGL/Vulkan rendering paths. OBS-style injected game capture is on the
-roadmap.
+- `graphics-hook64.dll`
+- `inject-helper64.exe`
+- `get-graphics-offsets64.exe`
+
+The project is alpha-quality and currently targets Windows x64 with 64-bit
+Python.
 
 ## Install
 
@@ -24,28 +27,26 @@ For the debug PNG command, install the optional OpenCV extra:
 python -m pip install "wincap[debug]"
 ```
 
-The first published wheel is Windows x64 only because it includes
-`wincap_native.dll`.
-
 ## Quick Start
+
+Capture a normal window:
 
 ```python
 from wincap import WinCapSession
 
 session = WinCapSession.from_title("Grand Theft Auto V")
-print(session.window)
-
 frame = session.read_frame()
 print(frame.width, frame.height, frame.bgra.shape)
 ```
 
-Capture by an exact window handle:
+Capture a game through the bundled OBS graphics hook:
 
 ```python
-from wincap import WinCapSession
+from wincap import ObsHookSession
 
-session = WinCapSession.from_hwnd(203493516)
-frame = session.read_frame()
+with ObsHookSession.from_title("Grand Theft Auto V") as session:
+    frame = session.read_frame()
+    print(frame.width, frame.height, frame.bgra.shape)
 ```
 
 List visible windows:
@@ -66,14 +67,28 @@ python -m wincap.debug_capture "Grand Theft Auto" --list
 python -m wincap.debug_capture --pid 38636 --list
 ```
 
-Capture one frame:
+Capture one frame with the normal window backend:
 
 ```powershell
 python -m wincap.debug_capture --hwnd 203493516 --output debug-wincap/frame.png
 ```
 
+Capture one frame with the bundled OBS graphics hook:
+
+```powershell
+python -m wincap.debug_capture --obs-hook --hwnd 203493516 --output debug-wincap/obs-hook-frame.png
+```
+
+You can override the bundled hook runtime if you need to test another OBS build:
+
+```powershell
+python -m wincap.debug_capture --obs-hook --hwnd 203493516 `
+  --obs-capture-dir "C:\Program Files\obs-studio\data\obs-plugins\win-capture" `
+  --output debug-wincap/obs-hook-frame.png
+```
+
 Some games require the terminal/Python process to run elevated before Windows
-allows enumeration or capture of the target window.
+allows injection, module access, or frame capture.
 
 ## Native Build
 
@@ -85,34 +100,10 @@ cmd.exe /d /c 'call "D:\Program Files\Microsoft Visual Studio\2022\Community\VC\
 
 Then copy `build/wincap_native/wincap_native.dll` to `wincap/native/`.
 
-The current native library exports:
-
-- `wc_find_window_by_title`
-- `wc_get_window_info`
-- `wc_probe_hook`
-- `wc_capture_window_bgra`
-
-## OBS Game-Capture Roadmap
-
-OBS game capture is not normal window capture. Its Windows implementation uses
-`plugins/win-capture/game-capture.c`, `graphics-hook/`, `inject-helper/`, and
-`shared/obs-hook-config/graphics-hook-info.h`.
-
-The rough flow is:
-
-1. Resolve target `HWND`, process id, thread id, and architecture.
-2. Inject `graphics-hook32.dll` or `graphics-hook64.dll`.
-3. Hook D3D8/D3D9/DXGI/D3D12/OpenGL/Vulkan present paths.
-4. Publish frame metadata through named events and file mappings.
-5. Transfer frames through shared D3D texture handles or shared memory buffers.
-
-Planned native milestones:
-
-1. Port the minimal OBS-style injector/helper.
-2. Build a graphics hook DLL.
-3. Implement shared-memory frame readback.
-4. Add D3D11 shared-texture readback for high-FPS capture.
-
 ## License
 
-MIT
+GPL-2.0-only.
+
+This package vendors OBS Studio win-capture binaries and uses OBS-compatible
+graphics hook behavior. OBS Studio is licensed under GPLv2, so distributed
+`wincap` wheels that include those binaries are GPLv2 as well.

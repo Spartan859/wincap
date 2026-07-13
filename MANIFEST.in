@@ -1,4 +1,5 @@
 include README.md
 include LICENSE
+include THIRD_PARTY_NOTICES.md
 recursive-include wincap/native CMakeLists.txt *.cpp *.dll
-
+recursive-include wincap/vendor/obs-win-capture *.dll *.exe
